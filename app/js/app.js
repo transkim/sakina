@@ -276,6 +276,16 @@
           <div style="margin-top:10px"><a class="btn" href="#/settings">Choose location</a></div>`}
       </div>
 
+      ${window.SakinaReflection && SakinaReflection.count ? `<div class="card refl" id="refl">
+        <canvas id="reflCanvas" width="1080" height="1350" role="img" aria-label="Today's reflection"></canvas>
+        <div class="refl-bar">
+          <button class="btn ghost" id="reflPrev" aria-label="Previous day">‹</button>
+          <span class="muted small" id="reflDay">Today</span>
+          <button class="btn ghost" id="reflNext" aria-label="Next day" disabled>›</button>
+          <button class="btn primary" id="reflShare">Share</button>
+        </div>
+      </div>` : ''}
+
       ${(() => {
         const hint = Platform.installHint();
         if (!hint || store.get('installHidden', false)) return '';
@@ -327,7 +337,36 @@
       if (r && r.outcome === 'accepted') document.getElementById('installCard').remove();
     };
     if (np) cleanup = tickNext(np);
+    setupReflection();
   };
+
+  // Daily reflection card: a new message and new artwork every day; browse back up to 30 days.
+  function setupReflection() {
+    const cv = document.getElementById('reflCanvas');
+    if (!cv) return;
+    let off = 0, info = null, seq = 0;
+    const prev = document.getElementById('reflPrev'), next = document.getElementById('reflNext'), day = document.getElementById('reflDay');
+    const draw = async () => {
+      const my = ++seq, d = localDate(off);
+      prev.disabled = off <= -30; next.disabled = off >= 0;
+      day.textContent = off === 0 ? 'Today' : off === -1 ? 'Yesterday' : d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+      const tmp = document.createElement('canvas');
+      const r = await SakinaReflection.render(tmp, d, { dateLabel: `${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })} · ${hijri(d).replace(/\s*\d+\s*AH$/, '')}` });
+      if (my !== seq || !document.body.contains(cv)) return;
+      cv.getContext('2d').drawImage(tmp, 0, 0); info = r;
+    };
+    prev.onclick = () => { off--; draw(); };
+    next.onclick = () => { if (off < 0) { off++; draw(); } };
+    document.getElementById('reflShare').onclick = async () => {
+      if (!info) return;
+      const e = info.entry;
+      const text = `${e.h}\n\n${info.ar ? info.ar + '\n\n' : ''}${e.en}\n(${e.src})\n\nFrom the Sakina app: https://transkim.github.io/sakina/`;
+      const res = await Platform.shareImage(cv, `sakina-reflection-${(() => { const d = localDate(off); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })()}.png`, e.h, text);
+      if (res === 'saved') toast('Picture saved to your downloads');
+      else if (res === 'copied') toast('Copied to clipboard');
+    };
+    draw();
+  }
 
   function tile(c) {
     const n = duas.filter((d) => d.cat === c.id).length;
@@ -1199,7 +1238,7 @@
 
       <h2>About</h2>
       <div class="card small">
-        <p style="margin-top:0"><b>Sakina</b> 0.11.2 · works offline, except Quran recitation.</p>
+        <p style="margin-top:0"><b>Sakina</b> 0.12.0 · works offline, except Quran recitation.</p>
         <p>Developed by <b>Hajj Abdul Hakim</b>.</p>
         <p>Arabic texts are from the Qur'an and the hadith collections named on each dua. Transliterations and English meanings are written for Sakina and are approximate; please check with a teacher you trust, and report any mistake.</p>
         <p>Quran: Tanzil Uthmani text (tanzil.net, CC BY 3.0, used unchanged), English by M. H. Shakir and transliteration via tanzil.net. Recitations stream from everyayah.com. Quran font: Amiri Quran (SIL OFL).</p>

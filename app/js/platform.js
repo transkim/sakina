@@ -147,6 +147,32 @@
       return (await Platform.copy(text)) ? 'copied' : 'failed';
     },
 
+    /** Shares a canvas as a PNG picture. Falls back to saving the picture, then to sharing text. */
+    async shareImage(canvas, name, title, text) {
+      const dataUrl = canvas.toDataURL('image/png');
+      if (isNative && P.Share && P.QuranAudio && P.QuranAudio.saveShareImage) {
+        try {
+          const { uri } = await P.QuranAudio.saveShareImage({ data: dataUrl, name });
+          try { await P.Share.share({ title, text, files: [uri], dialogTitle: 'Share' }); return 'shared'; } catch (_) { return 'cancelled'; }
+        } catch (_) { return Platform.share(title, text); }
+      }
+      if (!isNative && !isDesktop && navigator.canShare) {
+        try {
+          const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+          const file = new File([blob], name, { type: 'image/png' });
+          if (navigator.canShare({ files: [file] })) {
+            try { await navigator.share({ files: [file], title, text }); return 'shared'; } catch (e) { if (e && e.name === 'AbortError') return 'cancelled'; }
+          }
+        } catch (_) { /* fall through to download */ }
+      }
+      if (!isNative) {
+        const a = document.createElement('a');
+        a.href = dataUrl; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+        return 'saved';
+      }
+      return Platform.share(title, text);
+    },
+
     getPosition() {
       return new Promise((resolve, reject) => {
         if (!navigator.geolocation) return reject(new Error('Location is not available on this device.'));

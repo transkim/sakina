@@ -65,6 +65,7 @@ public class QuranAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "download", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "saveShareImage", returnType: CAPPluginReturnPromise),
     ]
     private var cancelled = false
     private let lock = NSLock()
@@ -155,5 +156,18 @@ public class QuranAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             try? FileManager.default.removeItem(at: dir)
         }
         call.resolve()
+    }
+
+    /// Writes a base64 PNG to a temporary file so the share sheet can attach it. Returns { uri }.
+    @objc func saveShareImage(_ call: CAPPluginCall) {
+        let name = call.getString("name") ?? "sakina.png"
+        guard var data = call.getString("data"), safe(name) else { call.reject("bad image"); return }
+        if let comma = data.firstIndex(of: ",") { data = String(data[data.index(after: comma)...]) }
+        guard let bytes = Data(base64Encoded: data, options: .ignoreUnknownCharacters) else { call.reject("bad image"); return }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("share", isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let out = dir.appendingPathComponent(name)
+        do { try bytes.write(to: out); call.resolve(["uri": out.absoluteString]) } catch { call.reject("could not save image") }
     }
 }

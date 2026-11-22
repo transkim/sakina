@@ -131,4 +131,25 @@ public class QuranAudioPlugin extends Plugin {
         }
         call.resolve();
     }
+
+    /** Writes a base64 PNG to the cache so the share sheet can attach it. Returns { uri }. */
+    @PluginMethod
+    public void saveShareImage(PluginCall call) {
+        String data = call.getString("data");
+        String name = call.getString("name", "sakina.png");
+        if (data == null || !safe(name)) { call.reject("bad image"); return; }
+        int comma = data.indexOf(',');
+        if (comma >= 0) data = data.substring(comma + 1);
+        try {
+            File dir = new File(getContext().getCacheDir(), "share");
+            if (!dir.exists()) dir.mkdirs();
+            File[] old = dir.listFiles();
+            if (old != null) for (File o : old) o.delete();
+            File out = new File(dir, name);
+            try (FileOutputStream fo = new FileOutputStream(out)) { fo.write(android.util.Base64.decode(data, android.util.Base64.DEFAULT)); }
+            JSObject r = new JSObject();
+            r.put("uri", android.net.Uri.fromFile(out).toString());
+            call.resolve(r);
+        } catch (Exception e) { call.reject("could not save image"); }
+    }
 }

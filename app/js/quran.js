@@ -12,6 +12,7 @@
   window.SakinaQuran = {
     loaded(n, data) { cache[n] = data; (waiting[n] || []).forEach((r) => r(data)); delete waiting[n]; },
   };
+  window.SakinaQuran.get = (n) => loadSurah(n); // used by the daily reflection card
   function loadSurah(n) {
     if (cache[n]) return Promise.resolve(cache[n]);
     return new Promise((resolve, reject) => {
