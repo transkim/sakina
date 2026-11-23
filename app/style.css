@@ -419,3 +419,4 @@ body.tv .nav a:focus { background: rgba(233, 196, 106, .18); }
 .refl-bar { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .refl-bar #reflDay { flex: 1; text-align: center; }
 .refl-bar .btn.ghost { min-width: 44px; font-size: 20px; line-height: 1; }
+#playNowBar[hidden] { display: none !important; }

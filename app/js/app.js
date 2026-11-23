@@ -421,15 +421,16 @@
       <a class="back" href="#/duas">‹ Duas</a>
       <h1>${c.icon} ${esc(c.name)}</h1>
       <div class="actions" id="playAllBar" hidden><button class="btn primary" id="playAll">▶ Play all</button><label class="small muted" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="playRep" ${settings.playAllRepeat !== false ? 'checked' : ''}> Repeat each the set number of times</label></div>
-      <div class="muted small" id="playNow"></div>
+      <div class="small" id="playNowBar" hidden style="display:flex;align-items:center;gap:8px;margin:4px 0 8px;position:sticky;top:8px;z-index:3;background:var(--primary);color:var(--on-primary);padding:6px 6px 6px 14px;border-radius:14px;box-shadow:0 4px 16px rgba(0,0,0,.25)"><span id="playNow" style="flex:1"></span><button class="btn" id="playNext">Next ›</button></div>
       <div class="list">${list.map(item).join('')}</div>`;
-    // ----- play every dua in this category that has audio, one after another -----
-    let alive = true, audio = null, playing = false, paused = false, nowShown = false;
+    // ----- play every dua in this category in order. One without a recording is shown for
+    // about as long as it takes to read it, so the list never jumps ahead of the voice. -----
+    let alive = true, audio = null, playing = false, paused = false, nowShown = false, skip = null;
     const shownow = (d) => { nowShown = true; Platform.nowPlaying({ title: c.name, text: `${d.title} · Sakina`, playing: !paused }); };
     Platform.onPlaybackAction((a) => {
-      if (!alive || !playing || !audio) return;
-      if (a === 'pause') { paused = true; audio.pause(); }
-      else if (a === 'play') { paused = false; audio.play().catch(() => {}); }
+      if (!alive || !playing) return;
+      if (a === 'pause') { paused = true; if (audio) audio.pause(); }
+      else if (a === 'play') { paused = false; if (audio) audio.play().catch(() => {}); }
       else if (a === 'stop') return stop();
       const cur = $view.querySelector('.item.now'); const d = cur && duas.find((x) => '#/dua/' + x.id === cur.getAttribute('href'));
       if (d) shownow(d);
@@ -445,11 +446,14 @@
       if (audio) { audio.pause(); audio.src = ''; audio = null; }
       const b = document.getElementById('playAll'); if (b) b.textContent = '▶ Play all';
       const n = document.getElementById('playNow'); if (n) n.textContent = '';
+      const nb = document.getElementById('playNowBar'); if (nb) nb.hidden = true;
+      if (skip) skip();
       if (nowShown) { nowShown = false; Platform.nowPlaying(null); }
       $view.querySelectorAll('.item.now').forEach((x) => x.classList.remove('now'));
     };
     const playOne = (src, times) => new Promise((resolve) => {
       let n = 0;
+      skip = () => { skip = null; if (audio) { audio.onended = audio.onerror = audio.ontimeupdate = audio.onloadedmetadata = null; audio.pause(); } resolve(); };
       audio = new Audio(src.url);
       const again = () => { if (!playing) return resolve(); audio.currentTime = src.start || 0; if (!paused) audio.play().catch(() => resolve()); };
       audio.onloadedmetadata = again;
@@ -457,10 +461,17 @@
       audio.onended = () => { if (++n < times && playing) again(); else { audio.ontimeupdate = null; resolve(); } };
       audio.onerror = () => resolve();
     });
+    // About 8 Arabic letters a second, a little slower than the reciter, never under 5 seconds a time.
+    const readOne = (d, times) => new Promise((resolve) => {
+      let left = Math.max(5000, (d.ar || '').length * 125) * times + 1500;
+      const t = setInterval(() => { if (!paused) left -= 250; if (left <= 0 || !playing) done(); }, 250);
+      const done = () => { clearInterval(t); skip = null; resolve(); };
+      skip = done;
+    });
     (async () => {
       const items = [];
-      for (const d of list) { const src = await sourceFor(d); if (src) items.push({ d, src }); }
-      if (!alive || !items.length) return;
+      for (const d of list) items.push({ d, src: await sourceFor(d) });
+      if (!alive || !items.some((x) => x.src)) return;
       const bar = document.getElementById('playAllBar');
       bar.hidden = false;
       document.getElementById('playRep').onchange = (e) => { settings.playAllRepeat = e.target.checked; saveSettings(); };
@@ -469,14 +480,17 @@
         playing = true; playingCat = id; e.currentTarget.textContent = '■ Stop';
         for (const { d, src } of items) {
           if (!playing || !alive) break;
-          document.getElementById('playNow').textContent = `Playing: ${d.title}`;
+          document.getElementById('playNowBar').hidden = false;
+          document.getElementById('playNow').textContent = src ? `Playing: ${d.title}` : `Read along: ${d.title} (no recording yet)`;
           $view.querySelectorAll('.item').forEach((x) => x.classList.toggle('now', x.getAttribute('href') === '#/dua/' + d.id));
           shownow(d);
           const cur = $view.querySelector('.item.now'); if (cur) cur.scrollIntoView({ block: 'center', behavior: 'smooth' });
-          await playOne(src, settings.playAllRepeat !== false ? d.repeat : 1);
+          const times = settings.playAllRepeat !== false ? (d.repeat || 1) : 1;
+          if (src) { audio = null; await playOne(src, times); } else { if (audio) { audio.pause(); audio = null; } await readOne(d, times); }
         }
         stop();
       };
+      document.getElementById('playNext').onclick = () => { if (skip) skip(); };
       if (auto) { history.replaceState(null, '', `#/cat/${id}`); document.getElementById('playAll').click(); }
     })();
     cleanup = () => { alive = false; stop(); };
@@ -1238,7 +1252,7 @@
 
       <h2>About</h2>
       <div class="card small">
-        <p style="margin-top:0"><b>Sakina</b> 0.12.0 · works offline, except Quran recitation.</p>
+        <p style="margin-top:0"><b>Sakina</b> 0.12.1 · works offline, except Quran recitation.</p>
         <p>Developed by <b>Hajj Abdul Hakim</b>.</p>
         <p>Arabic texts are from the Qur'an and the hadith collections named on each dua. Transliterations and English meanings are written for Sakina and are approximate; please check with a teacher you trust, and report any mistake.</p>
         <p>Quran: Tanzil Uthmani text (tanzil.net, CC BY 3.0, used unchanged), English by M. H. Shakir and transliteration via tanzil.net. Recitations stream from everyayah.com. Quran font: Amiri Quran (SIL OFL).</p>
