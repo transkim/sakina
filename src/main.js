@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, shell, nativeImage, ipcMain, net } = require('electron');
+const { app, BrowserWindow, Tray, Menu, shell, nativeImage, ipcMain, net, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -73,20 +73,49 @@ function createTray() {
   tray.on('click', showWindow);
 }
 
-// ---------- offline Quran recitation: files saved under the user's app data folder ----------
-const quranRoot = () => path.join(app.getPath('userData'), 'quran');
-const safeName = (s) => typeof s === 'string' && s.length > 0 && !s.includes('/') && !s.includes('\\') && !s.includes('..');
+// ---------- offline Quran recitation: saved in the app data folder, or on any drive / folder the user chooses ----------
+const QS = require('./quran-store');
+const defaultRoot = () => path.join(app.getPath('userData'), 'quran');
+const locFile = () => path.join(app.getPath('userData'), 'quran-location.json');
+let quranLoc = null; // { id, kind, label, path }
+function currentLoc() {
+  if (quranLoc) return quranLoc;
+  try { const l = JSON.parse(fs.readFileSync(locFile(), 'utf8')); if (l && typeof l.path === 'string' && l.path) quranLoc = l; } catch (_) { /* default */ }
+  if (!quranLoc) quranLoc = { id: 'default', kind: 'internal', label: 'This computer (Sakina folder)', path: defaultRoot() };
+  return quranLoc;
+}
+const quranRoot = () => currentLoc().path;
+const safeName = QS.safeName;
 let quranCancel = false;
 ipcMain.handle('quran:list', (e, reciter) => {
-  const out = { dir: quranRoot(), files: [], bytes: 0 };
-  if (!safeName(reciter)) return out;
-  const dir = path.join(quranRoot(), reciter);
-  for (const n of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
-    if (!n.endsWith('.mp3')) continue;
-    const size = fs.statSync(path.join(dir, n)).size;
-    if (size > 0) { out.files.push(n); out.bytes += size; }
-  }
+  const loc = currentLoc();
+  const out = QS.listReciter(loc.path, reciter);
+  out.place = loc.label;
+  out.missing = !QS.existingAncestor(loc.path) || (loc.kind !== 'internal' && !fs.existsSync(path.parse(loc.path).root));
   return out;
+});
+ipcMain.handle('quran:locations', async () => ({ current: QS.describe(currentLoc()), options: await QS.options(defaultRoot()), canPick: true }));
+ipcMain.handle('quran:pickFolder', async (e) => {
+  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
+    title: 'Choose where to save the Quran', buttonLabel: 'Save the Quran here', properties: ['openDirectory', 'createDirectory'],
+  });
+  if (r.canceled || !r.filePaths.length) return null;
+  return QS.forFolder(r.filePaths[0]);
+});
+ipcMain.handle('quran:setLocation', async (e, loc, doMove) => {
+  if (!loc || typeof loc.path !== 'string' || !path.isAbsolute(loc.path)) throw new Error('bad location');
+  const to = loc.id === 'default' ? { id: 'default', kind: 'internal', label: 'This computer (Sakina folder)', path: defaultRoot() }
+    : { id: String(loc.id || ''), kind: String(loc.kind || 'folder'), label: String(loc.label || loc.path), path: loc.path };
+  if (!QS.writable(to.path)) throw new Error('Sakina cannot write there. Is the drive plugged in and not read-only?');
+  const from = currentLoc();
+  let res = { moved: 0, failed: 0, cancelled: false };
+  if (doMove && path.resolve(from.path).toLowerCase() !== path.resolve(to.path).toLowerCase()) {
+    quranCancel = false;
+    res = await QS.move(from.path, to.path, (p) => { if (!e.sender.isDestroyed()) e.sender.send('quran:move', p); }, () => quranCancel);
+  }
+  quranLoc = to;
+  fs.writeFileSync(locFile(), JSON.stringify(to));
+  return { location: QS.describe(to), ...res };
 });
 async function quranFetch(url, file) {
   if (typeof url !== 'string' || !url.startsWith('https://')) return false;
@@ -98,12 +127,17 @@ async function quranFetch(url, file) {
     fs.writeFileSync(file + '.part', buf);
     fs.renameSync(file + '.part', file);
     return true;
-  } catch (_) { return false; }
+  } catch (_) {
+    try { fs.rmSync(file + '.part', { force: true }); } catch (_) { /* ignore */ }
+    return false;
+  }
 }
 ipcMain.handle('quran:download', async (e, reciter, items) => {
   if (!safeName(reciter) || !Array.isArray(items)) throw new Error('bad request');
   const dir = path.join(quranRoot(), reciter);
-  fs.mkdirSync(dir, { recursive: true });
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (_) {
+    const err = new Error('The place chosen for saving the Quran is not available. Is the drive plugged in?'); err.code = 'unavailable'; throw err;
+  }
   quranCancel = false;
   let done = 0, failed = 0, i = 0;
   const worker = async () => {
