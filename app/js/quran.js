@@ -28,17 +28,21 @@
   }
 
   const RECITERS = [
-    { id: 'Alafasy_128kbps', name: 'Mishary Rashid Alafasy', cdn: 'ar.alafasy' },
-    { id: 'Abdul_Basit_Murattal_192kbps', name: 'Abdul Basit (Murattal)', cdn: 'ar.abdulbasitmurattal' },
-    { id: 'Husary_128kbps', name: 'Mahmoud Khalil Al-Husary', cdn: 'ar.husary' },
-    { id: 'Minshawy_Murattal_128kbps', name: 'Muhammad Siddiq Al-Minshawi', cdn: 'ar.minshawi' },
-    { id: 'Abdurrahmaan_As-Sudais_192kbps', name: 'Abdurrahman As-Sudais', cdn: 'ar.abdurrahmaansudais' },
-    { id: 'Saood_ash-Shuraym_128kbps', name: 'Saud Ash-Shuraym', cdn: 'ar.saoodshuraym' },
-    { id: 'MaherAlMuaiqly128kbps', name: 'Maher Al-Muaiqly', cdn: 'ar.mahermuaiqly' },
-    { id: 'Yasser_Ad-Dussary_128kbps', name: 'Yasser Ad-Dossari', cdn: null },
-    { id: 'ahmed_ibn_ali_al_ajamy_128kbps', name: 'Ahmed Al-Ajamy', cdn: 'ar.ahmedajamy' },
-    { id: 'Husary_Muallim_128kbps', name: 'Al-Husary (teaching, with repetition)', cdn: null },
+    // mb: rough size of the whole Quran (bitrate x usual length); corrected from real files once some are saved
+    { id: 'Alafasy_128kbps', name: 'Mishary Rashid Alafasy', cdn: 'ar.alafasy', mb: 1150 },
+    { id: 'Abdul_Basit_Murattal_192kbps', name: 'Abdul Basit (Murattal)', cdn: 'ar.abdulbasitmurattal', mb: 1800 },
+    { id: 'Husary_128kbps', name: 'Mahmoud Khalil Al-Husary', cdn: 'ar.husary', mb: 1270 },
+    { id: 'Minshawy_Murattal_128kbps', name: 'Muhammad Siddiq Al-Minshawi', cdn: 'ar.minshawi', mb: 1210 },
+    { id: 'Abdurrahmaan_As-Sudais_192kbps', name: 'Abdurrahman As-Sudais', cdn: 'ar.abdurrahmaansudais', mb: 1120 },
+    { id: 'Saood_ash-Shuraym_128kbps', name: 'Saud Ash-Shuraym', cdn: 'ar.saoodshuraym', mb: 750 },
+    { id: 'MaherAlMuaiqly128kbps', name: 'Maher Al-Muaiqly', cdn: 'ar.mahermuaiqly', mb: 860 },
+    { id: 'Yasser_Ad-Dussary_128kbps', name: 'Yasser Ad-Dossari', cdn: null, mb: 980 },
+    { id: 'ahmed_ibn_ali_al_ajamy_128kbps', name: 'Ahmed Al-Ajamy', cdn: 'ar.ahmedajamy', mb: 1040 },
+    { id: 'Husary_Muallim_128kbps', name: 'Al-Husary (teaching, with repetition)', cdn: null, mb: 3200 },
   ];
+  // how long each surah is (Arabic letters / 10), to share a reciter's size between surahs
+  const WEIGHT = [14,2590,1476,1609,1203,1257,1425,535,1095,752,773,721,350,350,283,772,657,649,387,534,498,524,440,566,383,557,475,586,426,343,213,154,568,355,318,302,383,302,479,504,334,347,355,146,205,263,239,248,151,149,152,131,142,146,166,172,251,201,193,154,95,76,79,107,118,107,133,126,111,95,95,110,85,102,67,108,82,78,77,55,43,33,74,44,46,25,30,38,58,34,25,31,17,10,16,29,11,40,16,16,16,12,7,13,10,8,11,4,10,8,8,5,7,8];
+  const W_TOTAL = WEIGHT.reduce((a, b) => a + b, 0);
   // global ayah number (1..6236), used by the backup audio host
   const startOf = [];
   { let acc = 0; for (const s of SURAHS) { startOf[s.n] = acc; acc += s.ayahs; } }
@@ -62,12 +66,34 @@
     const prefetch = new Audio();
     prefetch.preload = 'auto';
     // ---------------- offline recitation (saved on this device) ----------------
-    const OFF = { store: Platform.audioStore, dir: '', files: {}, bytes: {}, job: null, listeners: new Set() };
+    const OFF = { store: Platform.audioStore, dir: '', files: {}, uris: {}, bytes: {}, place: '', missing: false, job: null, listeners: new Set(), placeListeners: new Set() };
     async function loadSaved(rid = reciter().id) {
       if (!OFF.store) return new Set();
-      try { const r = await OFF.store.list(rid); OFF.dir = r.dir || OFF.dir; OFF.files[rid] = new Set(r.files || []); OFF.bytes[rid] = r.bytes || 0; }
-      catch (_) { OFF.files[rid] = OFF.files[rid] || new Set(); }
+      try {
+        const r = await OFF.store.list(rid);
+        OFF.dir = r.dir || ''; OFF.files[rid] = new Set(r.files || []); OFF.uris[rid] = r.uris || {}; OFF.bytes[rid] = r.bytes || 0;
+        OFF.place = r.place || ''; OFF.missing = !!r.missing;
+      } catch (_) { OFF.files[rid] = OFF.files[rid] || new Set(); }
       return OFF.files[rid];
+    }
+    const canChoose = () => !!(OFF.store && OFF.store.locations);
+    async function places() {
+      if (!canChoose()) return null;
+      try { return await OFF.store.locations(); } catch (_) { return null; }
+    }
+    // bytes still to download for these surahs (whole Quran size shared by surah length, corrected by what is already saved)
+    function estimate(list, rid = reciter().id) {
+      const rec = RECITERS.find((r) => r.id === rid) || RECITERS[0];
+      let total = rec.mb * 1e6;
+      const savedW = SURAHS.filter((m) => surahSaved(m.n, rid)).reduce((t, m) => t + WEIGHT[m.n - 1], 0);
+      if (savedW > W_TOTAL * 0.03 && OFF.bytes[rid]) total = OFF.bytes[rid] * (W_TOTAL / savedW);
+      const missing = [...new Set(list)].filter((n) => !surahSaved(n, rid));
+      return Math.round(total * missing.reduce((t, n) => t + WEIGHT[n - 1], 0) / W_TOTAL);
+    }
+    const RESERVE = 200e6; // leave the device some room
+    function noSpace(needed, place) {
+      const e = new Error(`Not enough space on ${place.label}: needs about ${fmtMB(needed)}, only ${fmtMB(Math.max(0, place.free))} free.`);
+      e.code = 'nospace'; e.needed = needed; e.place = place; return e;
     }
     const surahNames = (n) => {
       const out = []; for (let a = 1; a <= SURAHS[n - 1].ayahs; a++) out.push(`${pad(n)}${pad(a)}.mp3`);
@@ -83,6 +109,12 @@
       if (OFF.job) throw new Error('A download is already running.');
       const rec = reciter(), rid = rec.id;
       await loadSaved(rid);
+      if (OFF.missing) { const e = new Error(`${OFF.place || 'The place chosen for saving'} is not available. Plug the drive back in, or choose another place.`); e.code = 'unavailable'; throw e; }
+      const pl = await places();
+      if (pl && pl.current && pl.current.free >= 0) {
+        const needed = estimate(list, rid);
+        if (needed + RESERVE > pl.current.free) throw noSpace(needed, pl.current);
+      }
       const have = OFF.files[rid];
       const items = [];
       const seen = new Set();
@@ -117,13 +149,142 @@
     const fmtMB = (b) => b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`;
     if (OFF.store) loadSaved();
 
+    // ---------------- choosing where the recitation is saved ----------------
+    const pct = (free, total) => total > 0 ? Math.min(100, Math.max(0, Math.round(((total - free) / total) * 100))) : 0;
+    function spaceBar(p) {
+      if (!(p.total > 0)) return '';
+      return `<div class="spacebar" aria-hidden="true"><i style="width:${pct(p.free, p.total)}%"></i></div>
+        <div class="muted small">${fmtMB(Math.max(0, p.free))} free of ${fmtMB(p.total)}</div>`;
+    }
+    async function savedEverywhere() {
+      let bytes = 0, files = 0;
+      for (const r of RECITERS) { try { const l = await OFF.store.list(r.id); bytes += l.bytes || 0; files += (l.files || []).length; } catch (_) { /* skip */ } }
+      await loadSaved();
+      return { bytes, files };
+    }
+    /** Shows the places Sakina can save to. Resolves true when the place was changed. */
+    function chooseLocation({ needed = 0, reason = '' } = {}) {
+      if (!canChoose()) { toast('This version keeps saved recitation inside the app.'); return Promise.resolve(false); }
+      return new Promise((resolve) => {
+        const back = document.createElement('div');
+        back.className = 'sheet-back';
+        back.innerHTML = '<div class="sheet card" role="dialog" aria-modal="true" aria-label="Where to save the Quran"><div class="empty">Checking free space…</div></div>';
+        document.body.appendChild(back);
+        const sheet = back.firstChild;
+        let busy = false, finished = false;
+        const close = (changed) => {
+          if (finished) return; finished = true;
+          back.remove(); document.removeEventListener('keydown', onKey); resolve(changed);
+        };
+        const onKey = (e) => { if (e.key === 'Escape' && !busy) close(false); };
+        document.addEventListener('keydown', onKey);
+        back.addEventListener('click', (e) => { if (e.target === back && !busy) close(false); });
+
+        let data = null;
+        const fits = (p) => !needed || p.free < 0 || p.free >= needed + RESERVE;
+        const row = (p, i) => {
+          const cur = data.current && p.id === data.current.id;
+          const ok = p.available !== false;
+          const ic = p.kind === 'removable' ? '💾' : p.kind === 'folder' ? '📁' : p.kind === 'drive' ? '🖴' : Platform.platform === 'windows' ? '💻' : '📱';
+          return `<button class="item place ${cur ? 'now' : ''}" data-i="${i}" ${ok ? '' : 'disabled'}>
+            <span class="snum">${ic}</span>
+            <div class="body"><div class="t">${esc(p.label)} ${cur ? '<span class="badge">Now</span>' : ''} ${ok && !fits(p) ? '<span class="badge warn">Not enough space</span>' : ''}</div>
+              ${p.kind === 'internal' ? '' : `<div class="muted small path">${esc(p.path)}</div>`}
+              ${ok ? spaceBar(p) : '<div class="muted small">Not available. Is it plugged in?</div>'}</div></button>`;
+        };
+        const drawList = () => {
+          const opts = data.options.slice();
+          if (data.current && !opts.some((o) => o.id === data.current.id)) opts.unshift(data.current);
+          data.shown = opts;
+          sheet.innerHTML = `<h2 style="margin-top:0">Where to save the Quran</h2>
+            ${reason ? `<p class="note">${esc(reason)}</p>` : ''}
+            ${needed ? `<p class="muted small">This download needs about <b>${fmtMB(needed)}</b>.</p>` : ''}
+            <div class="list">${opts.map(row).join('')}</div>
+            <div class="actions">
+              ${data.canPick ? '<button class="btn" id="plPick">📁 Choose another folder or drive…</button>' : ''}
+              <button class="btn ghost" id="plClose">Cancel</button>
+            </div>
+            <p class="muted small">${Platform.platform === 'android'
+              ? 'SD cards and USB drives show here when Android lists them. For any other place, use “Choose another folder”. Saved recitation on an SD card or USB drive goes with the drive: unplug it and Sakina streams online until it is back.'
+              : 'Any drive works, including USB sticks and external disks. Sakina makes a “Sakina Quran” folder there.'}</p>`;
+          sheet.querySelectorAll('.place').forEach((b) => b.onclick = () => pick(data.shown[Number(b.dataset.i)]));
+          const pk = sheet.querySelector('#plPick');
+          if (pk) pk.onclick = async () => {
+            try {
+              const p = await OFF.store.pickFolder();
+              if (p) pick(p);
+            } catch (e) { toast(e.message || 'Could not open the folder picker'); }
+          };
+          sheet.querySelector('#plClose').onclick = () => close(false);
+          const first = sheet.querySelector('.place:not([disabled])'); if (first) first.focus();
+        };
+        const pick = async (p) => {
+          if (data.current && p.id === data.current.id) return close(false);
+          if (p.available === false) return toast('That place is not available');
+          if (!fits(p) && !confirm(`${p.label} has only ${fmtMB(Math.max(0, p.free))} free, and this needs about ${fmtMB(needed)}. Use it anyway?`)) return;
+          sheet.innerHTML = '<div class="empty">Checking what is saved now…</div>';
+          const have = await savedEverywhere();
+          if (!have.files) return apply(p, false);
+          sheet.innerHTML = `<h2 style="margin-top:0">Move what is saved?</h2>
+            <p>${fmtMB(have.bytes)} of recitation is saved on <b>${esc(data.current ? data.current.label : 'this device')}</b>.</p>
+            <p class="muted small">Moving copies it to <b>${esc(p.label)}</b> and then frees the space here. If you leave it, Sakina will only use what is saved on the new place.</p>
+            ${p.free >= 0 && p.free < have.bytes ? `<p class="note">${esc(p.label)} has only ${fmtMB(p.free)} free, so not all of it will fit.</p>` : ''}
+            <div class="actions"><button class="btn primary" id="mvYes">Move it there</button><button class="btn" id="mvNo">Leave it, start fresh</button><button class="btn ghost" id="mvBack">Back</button></div>`;
+          sheet.querySelector('#mvYes').onclick = () => apply(p, true);
+          sheet.querySelector('#mvNo').onclick = () => apply(p, false);
+          sheet.querySelector('#mvBack').onclick = drawList;
+          sheet.querySelector('#mvYes').focus();
+        };
+        const apply = async (p, move) => {
+          busy = true;
+          sheet.innerHTML = `<h2 style="margin-top:0">${move ? 'Moving the Quran' : 'Switching place'}</h2>
+            <div class="spacebar big"><i id="mvBar" style="width:0%"></i></div><p class="muted small" id="mvTxt">Starting…</p>
+            ${move ? '<div class="actions"><button class="btn ghost" id="mvStop">Stop</button></div>' : ''}`;
+          const stopBtn = sheet.querySelector('#mvStop');
+          if (stopBtn) stopBtn.onclick = () => { OFF.store.cancel(); stopBtn.disabled = true; stopBtn.textContent = 'Stopping…'; };
+          try {
+            const r = await OFF.store.setLocation(p, move, (q) => {
+              const bar = document.getElementById('mvBar'), txt = document.getElementById('mvTxt');
+              if (bar) bar.style.width = `${Math.round((q.done / Math.max(1, q.total)) * 100)}%`;
+              if (txt) txt.textContent = `${q.done} of ${q.total} files${q.failed ? `, ${q.failed} could not be copied` : ''}`;
+            });
+            await loadSaved(); emit();
+            OFF.placeListeners.forEach((f) => { try { f(); } catch (_) {} });
+            busy = false; close(true);
+            toast(!move ? `Sakina now saves the Quran on ${r.location.label}` : r.cancelled ? 'Stopped. What was copied is on the new place; the rest is still on the old one.'
+              : r.failed ? `Moved ${r.moved} files. ${r.failed} could not be copied, so the old copy was kept.` : `Moved to ${r.location.label}`);
+          } catch (e) {
+            busy = false;
+            toast((e.message || 'Could not use that place').replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+            drawList();
+          }
+        };
+        places().then((d) => {
+          if (finished) return;
+          if (!d) { close(false); toast('Could not read the drives on this device'); return; }
+          data = d; drawList();
+        });
+      });
+    }
+    // what to do when saving fails: ask for another place when there is no room or the drive is gone
+    async function handleSaveError(e, retry) {
+      const msg = (e && e.message || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      if (e && e.code === 'blocked') return toast('Saving recitation is not possible in the web version. Use the Android, iPhone or Windows app.');
+      if (e && (e.code === 'nospace' || e.code === 'unavailable' || /not available/i.test(msg)) && canChoose()) {
+        const changed = await chooseLocation({ needed: e.needed || 0, reason: msg + ' Choose another place, such as an SD card, a USB drive or another drive.' });
+        if (changed && retry) return retry();
+        return;
+      }
+      toast(msg || 'Could not save');
+    }
+
     const P = { surah: 0, ayah: 0, playing: false, basmala: false, repeat: 'off', triedBackup: false, loading: false };
 
     const remoteUrl = (s, a, rid = reciter().id) => `https://everyayah.com/data/${rid}/${pad(s)}${pad(a)}.mp3`;
     const urlFor = (s, a) => {
       const rid = reciter().id, name = `${pad(s)}${pad(a)}.mp3`;
       const saved = OFF.files[rid];
-      if (OFF.store && OFF.store.localUrl && saved && saved.has(name)) return OFF.store.localUrl(OFF.dir, rid, name);
+      if (OFF.store && OFF.store.localUrl && saved && saved.has(name)) return OFF.store.localUrl(OFF.dir, rid, name, (OFF.uris[rid] || {})[name]);
       return remoteUrl(s, a, rid);
     };
     const backupUrl = (s, a) => reciter().cdn ? `https://cdn.islamic.network/quran/audio/128/${reciter().cdn}/${startOf[s] + a}.mp3` : null;
@@ -262,6 +423,7 @@
         ${lr ? `<a class="card hero" href="#/surah/${lr.s}?a=${lr.a}" style="display:block;text-decoration:none">
           <div class="muted small">Continue reading</div>
           <div style="font-size:20px;font-weight:700">${esc(SURAHS[lr.s - 1].tr)} · ayah ${lr.a}</div></a>` : ''}
+        ${OFF.store ? `<a class="btn" href="#/qsave" style="margin-bottom:12px;text-decoration:none">⬇ Save Quran for offline</a>` : ''}
         <input class="search" id="qs" type="search" placeholder="Surah name or number, 2:255, or words to search" autocomplete="off">
         <div class="chips">
           ${[['surah', 'Surahs'], ['juz', 'Juz'], ['bookmarks', `Bookmarks (${bookmarks.length})`]].map(([k, n]) => `<a class="chip ${tab === k ? 'on' : ''}" href="#/quran?tab=${k}" style="text-decoration:none">${n}</a>`).join('')}
@@ -380,12 +542,13 @@
             if (!confirm(`Remove the saved recitation of ${meta.tr}? You can save it again any time.`)) return;
             await removeSaved([n]); toast('Removed from this device'); return;
           }
-          try {
-            const r = await saveSurahs([n], meta.tr);
-            toast(r.failed ? `Saved, but ${r.failed} ayah${r.failed === 1 ? '' : 's'} could not be downloaded. Tap again to retry.` : r.cancelled ? 'Download stopped' : `${meta.tr} is saved. It now plays without internet.`);
-          } catch (e) {
-            toast(e.code === 'blocked' ? 'Saving recitation is not possible in the web version. Use the Android, iPhone or Windows app.' : (e.message || 'Could not save'));
-          }
+          const run = async () => {
+            try {
+              const r = await saveSurahs([n], meta.tr);
+              toast(r.failed ? `Saved, but ${r.failed} ayah${r.failed === 1 ? '' : 's'} could not be downloaded. Tap again to retry.` : r.cancelled ? 'Download stopped' : `${meta.tr} is saved. It now plays without internet.`);
+            } catch (e) { await handleSaveError(e, run); }
+          };
+          run();
         };
       }
 
@@ -443,6 +606,121 @@
       highlight(false);
     };
 
+    // ---------------- "Save Quran" section: where it is saved, how much room there is, what to download ----------------
+    const PRESETS = [
+      { k: 'all', name: 'The whole Quran', list: () => SURAHS.map((m) => m.n) },
+      { k: 'juz30', name: 'Juz ʿAmma (Juz 30, surahs 78 to 114)', list: () => SURAHS.filter((m) => m.n >= 78).map((m) => m.n) },
+      { k: 'daily', name: 'Daily surahs: Al-Kahf, Yasin, Ar-Rahman, Al-Waqiʿah, Al-Mulk', list: () => [18, 36, 55, 56, 67] },
+    ];
+    views.qsave = async () => {
+      if (!OFF.store) {
+        $view.innerHTML = `<a class="back" href="#/quran">‹ Quran</a><h1>Save Quran</h1>
+          <div class="empty">The Quran text and translation already work offline. Saving recitation needs the Android, iPhone or Windows app.</div>`;
+        return;
+      }
+      $view.innerHTML = `<a class="back" href="#/quran">‹ Quran</a>
+        <h1>Save Quran</h1>
+        <p class="muted small">The Quran text and translation are already inside Sakina and work without internet. Here you save the <b>recitation</b> so you can listen offline.</p>
+        <div class="card" id="qsPlace"><div class="muted small">Checking free space…</div></div>
+        <div class="card">
+          <div class="field" style="padding-top:0"><label for="qsRec">Reciter</label>
+            <select id="qsRec">${RECITERS.map((r) => `<option value="${r.id}" ${r.id === reciter().id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
+          <div id="qsStatus" class="muted small" style="margin-top:10px">…</div>
+          <div class="spacebar big" id="qsJobBar" hidden><i style="width:0%"></i></div>
+          <div class="list" id="qsPresets" style="margin-top:12px"></div>
+          <div class="actions"><button class="btn ghost" id="qsDel" hidden>🗑 Delete this reciter's saved recitation</button></div>
+        </div>
+        <h2>Or pick surahs</h2>
+        <div class="list" id="qsSurahs"></div>`;
+      let pl = null;
+      const drawPlace = async () => {
+        pl = await places();
+        await loadSaved();
+        const box = document.getElementById('qsPlace'); if (!box) return;
+        const cur = pl && pl.current;
+        const label = cur ? cur.label : (OFF.place || 'This device');
+        box.innerHTML = `<div class="eyebrow">Saved on</div>
+          <div style="font-size:18px;font-weight:600;margin:4px 0">${esc(label)}</div>
+          ${cur && cur.kind !== 'internal' ? `<div class="muted small path">${esc(cur.path)}</div>` : ''}
+          ${OFF.missing || (cur && cur.available === false) ? '<p class="note">This place is not available right now (drive unplugged?). Recitation streams online until it is back, or choose another place.</p>' : ''}
+          ${cur ? spaceBar(cur) : ''}
+          ${canChoose() ? '<div class="actions"><button class="btn" id="qsChange">Change where it is saved…</button></div>' : '<p class="muted small">On this device Sakina keeps saved recitation inside the app.</p>'}`;
+        const ch = document.getElementById('qsChange');
+        if (ch) ch.onclick = () => chooseLocation();
+      };
+      const onPlace = () => drawPlace().then(drawAll);
+      const presetRow = (p) => {
+        const list = p.list(), left = estimate(list), done = list.every((n) => surahSaved(n));
+        const fitsHere = !pl || !pl.current || pl.current.free < 0 || left + RESERVE <= pl.current.free;
+        return `<button class="item" data-p="${p.k}"><div class="body"><div class="t">${esc(p.name)}</div>
+          <div class="muted small">${done ? '✓ Saved' : `${list.some((n) => surahSaved(n)) ? 'Rest needs' : 'Needs'} about ${fmtMB(left)}${fitsHere ? '' : ' · not enough space here'}`}</div></div>
+          <span class="badge ${fitsHere || done ? '' : 'warn'}">${done ? '✓' : '⬇ Save'}</span></button>`;
+      };
+      const drawAll = () => {
+        const st = document.getElementById('qsStatus'); if (!st) return;
+        const j = OFF.job;
+        const bar = document.getElementById('qsJobBar');
+        const cnt = savedCount();
+        if (j) {
+          st.innerHTML = `Saving ${esc(j.label)}: ${j.done} of ${j.total} ayahs (${Math.round((j.done / j.total) * 100)}%)${j.failed ? `, ${j.failed} failed` : ''} <button class="btn ghost" id="qsStop">■ Stop</button>`;
+          document.getElementById('qsStop').onclick = () => OFF.store.cancel();
+          bar.hidden = false; bar.firstChild.style.width = `${Math.round((j.done / j.total) * 100)}%`;
+        } else {
+          st.textContent = cnt ? `${cnt} of 114 surahs saved for ${reciter().name} (${fmtMB(OFF.bytes[reciter().id] || 0)}).` : `Nothing saved yet for ${reciter().name}. The whole Quran is about ${fmtMB(estimate(SURAHS.map((m) => m.n)))}; use Wi-Fi.`;
+          bar.hidden = true;
+        }
+        document.getElementById('qsDel').style.display = !cnt || j ? 'none' : '';
+        const pr = document.getElementById('qsPresets');
+        pr.innerHTML = PRESETS.map(presetRow).join('');
+        pr.querySelectorAll('[data-p]').forEach((b) => b.onclick = () => {
+          const p = PRESETS.find((x) => x.k === b.dataset.p);
+          startSave(p.list(), p.k === 'all' ? 'the whole Quran' : p.name.split(':')[0].replace(/ \(.*/, ''));
+        });
+        const ss = document.getElementById('qsSurahs');
+        ss.innerHTML = SURAHS.map((m) => {
+          const saved = surahSaved(m.n), busyHere = j && j.list.includes(m.n);
+          return `<div class="item"><span class="snum">${m.n}</span><div class="body"><div class="t">${esc(m.tr)}</div>
+            <div class="muted small">${m.ayahs} ayahs · ${saved ? 'saved' : `about ${fmtMB(estimate([m.n]))}`}</div></div>
+            <button class="btn ${saved ? 'on' : ''}" data-s="${m.n}" ${j && !busyHere ? 'disabled' : ''}>${busyHere ? '⏳' : saved ? '✓ Saved' : '⬇'}</button></div>`;
+        }).join('');
+        ss.querySelectorAll('[data-s]').forEach((b) => b.onclick = async () => {
+          const n = Number(b.dataset.s);
+          if (OFF.job) { OFF.store.cancel(); return; }
+          if (surahSaved(n)) {
+            if (!confirm(`Remove the saved recitation of ${SURAHS[n - 1].tr}?`)) return;
+            await removeSaved([n]); drawAll(); drawPlace(); return;
+          }
+          startSave([n], SURAHS[n - 1].tr);
+        });
+      };
+      const startSave = async (list, label) => {
+        if (OFF.job) { toast('A download is already running'); return; }
+        if (list.every((n) => surahSaved(n))) { toast('Already saved'); return; }
+        const run = async () => {
+          try {
+            const r = await saveSurahs(list, label);
+            toast(r.cancelled ? 'Download stopped. Tap again to continue later.' : r.failed ? `Done, but ${r.failed} ayahs failed. Tap again to retry them.` : `${label[0].toUpperCase() + label.slice(1)} is saved. It plays without internet.`);
+          } catch (e) { await handleSaveError(e, run); }
+          drawPlace(); drawAll();
+        };
+        run();
+      };
+      document.getElementById('qsRec').onchange = async (e) => {
+        settings.reciter = e.target.value; saveSettings();
+        await loadSaved(); drawAll();
+      };
+      document.getElementById('qsDel').onclick = async () => {
+        if (!confirm(`Delete all saved recitation of ${reciter().name}?`)) return;
+        await removeSaved(null); toast('Deleted'); drawAll(); drawPlace();
+      };
+      OFF.listeners.add(drawAll); OFF.placeListeners.add(onPlace);
+      ctx.setCleanup(() => { OFF.listeners.delete(drawAll); OFF.placeListeners.delete(onPlace); });
+      await loadSaved();
+      drawAll();
+      await drawPlace();
+      drawAll();
+    };
+
     const offline = OFF.store ? {
       kind: OFF.store.kind,
       job: () => OFF.job,
@@ -451,6 +729,9 @@
       saveAll: () => saveSurahs(SURAHS.map((m) => m.n), 'the whole Quran'),
       cancel: () => OFF.store.cancel(),
       removeAll: () => removeSaved(null),
+      chooseLocation, handleSaveError, canChoose,
+      estimateAll: () => estimate(SURAHS.map((m) => m.n)),
+      place: () => OFF.place,
       fmtMB,
     } : null;
     return { offline, RECITERS, lastRead, surahs: SURAHS, audioUrl: urlFor, backupUrl, reciterName: () => reciter().name, stopPlayer: () => { if (P.surah) stop(); } };

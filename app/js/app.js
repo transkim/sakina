@@ -1227,7 +1227,8 @@
       <h2>Quran recitation</h2>
       <div class="card">
         <div class="field"><label for="reciter">Reciter<div class="muted small">${Q.offline ? 'Streams over the internet, or plays saved surahs offline' : 'Streams over the internet'}</div></label><select id="reciter">${Q.RECITERS.map((r) => `<option value="${r.id}" ${settings.reciter === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
-        ${Q.offline ? `<div class="field" id="offField"><label>Offline recitation<div class="muted small" id="offInfo">Checking…</div></label><span class="actions" style="margin:0;flex-wrap:nowrap"><button class="btn" id="offAll">⬇ Save all</button><button class="btn ghost" id="offDel" title="Delete saved recitation">🗑</button></span></div>` : ''}
+        ${Q.offline ? `<div class="field" id="offField"><label>Offline recitation<div class="muted small" id="offInfo">Checking…</div></label><span class="actions" style="margin:0;flex-wrap:nowrap"><button class="btn" id="offAll">⬇ Save all</button><button class="btn ghost" id="offDel" title="Delete saved recitation">🗑</button></span></div>
+        <div class="field"><label>Where the Quran is saved<div class="muted small" id="offPlace">${Q.offline.canChoose() ? 'Phone, SD card, USB drive or any folder' : 'Inside the app'}</div></label><a class="btn" href="#/qsave" style="text-decoration:none">Manage ›</a></div>` : ''}
         <div class="field"><label>Highlight colour<div class="muted small">For the ayah being recited</div></label><span class="hlswatches">${Object.entries(HL_COLORS).map(([k, c]) => `<button class="hlswatch ${settings.hlColor === k ? 'on' : ''}" data-hl="${k}" title="${c[0]}" aria-label="${c[0]}" style="background:${c[1]}"></button>`).join('')}</span></div>
         <div class="field"><label for="follow">Scroll to the ayah being recited</label><input type="checkbox" class="switch" id="follow" ${settings.followAudio !== false ? 'checked' : ''}></div>
         <div class="field"><label for="autonext">Continue to the next surah</label><input type="checkbox" class="switch" id="autonext" ${settings.autoNextSurah ? 'checked' : ''}></div>
@@ -1252,7 +1253,7 @@
 
       <h2>About</h2>
       <div class="card small">
-        <p style="margin-top:0"><b>Sakina</b> 0.12.1 · works offline, except Quran recitation.</p>
+        <p style="margin-top:0"><b>Sakina</b> 0.13.0 · works offline, except Quran recitation.</p>
         <p>Developed by <b>Hajj Abdul Hakim</b>.</p>
         <p>Arabic texts are from the Qur'an and the hadith collections named on each dua. Transliterations and English meanings are written for Sakina and are approximate; please check with a teacher you trust, and report any mistake.</p>
         <p>Quran: Tanzil Uthmani text (tanzil.net, CC BY 3.0, used unchanged), English by M. H. Shakir and transliteration via tanzil.net. Recitations stream from everyayah.com. Quran font: Amiri Quran (SIL OFL).</p>
@@ -1313,7 +1314,8 @@
       if (j) { info.textContent = `Saving ${j.label}: ${j.done} of ${j.total} ayahs (${Math.round((j.done / j.total) * 100)}%)`; $('offAll').textContent = '■ Stop'; return; }
       const sm = await Q.offline.summary();
       if (!$('offInfo')) return;
-      $('offInfo').textContent = sm.count ? `${sm.count} of 114 surahs saved for this reciter${sm.bytes ? ` (${Q.offline.fmtMB(sm.bytes)})` : ''}. Tap ⬇ on any surah to save just that one.` : 'Nothing saved yet. Save the whole Quran here (about 1 GB, use Wi-Fi), or tap ⬇ on any surah.';
+      $('offInfo').textContent = sm.count ? `${sm.count} of 114 surahs saved for this reciter${sm.bytes ? ` (${Q.offline.fmtMB(sm.bytes)})` : ''}. Tap ⬇ on any surah to save just that one.` : `Nothing saved yet. Save the whole Quran here (about ${Q.offline.fmtMB(Q.offline.estimateAll())}, use Wi-Fi), or tap ⬇ on any surah.`;
+      if ($('offPlace') && Q.offline.place()) $('offPlace').textContent = `Now: ${Q.offline.place()}`;
       $('offAll').textContent = sm.count === 114 ? '✓ All saved' : sm.count ? '⬇ Save the rest' : '⬇ Save all';
       $('offDel').hidden = !sm.count;
     };
@@ -1323,12 +1325,15 @@
       drawOffline();
       $('offAll').onclick = async () => {
         if (Q.offline.job()) { Q.offline.cancel(); return; }
-        if (!confirm('Save the whole Quran for this reciter on this device? It is about 1 GB, so use Wi-Fi. You can keep using Sakina while it downloads.')) return;
-        try {
-          const r = await Q.offline.saveAll();
-          toast(r.cancelled ? 'Download stopped. Tap again to continue later.' : r.failed ? `Done, but ${r.failed} ayahs failed. Tap again to retry them.` : 'The whole Quran is saved. Recitation now works without internet.');
-        } catch (e) { toast(e.code === 'blocked' ? 'Saving recitation is not possible in the web version. Use the Android, iPhone or Windows app.' : (e.message || 'Could not save')); }
-        drawOffline();
+        if (!confirm(`Save the whole Quran for this reciter? It is about ${Q.offline.fmtMB(Q.offline.estimateAll())}, so use Wi-Fi. You can keep using Sakina while it downloads.`)) return;
+        const run = async () => {
+          try {
+            const r = await Q.offline.saveAll();
+            toast(r.cancelled ? 'Download stopped. Tap again to continue later.' : r.failed ? `Done, but ${r.failed} ayahs failed. Tap again to retry them.` : 'The whole Quran is saved. Recitation now works without internet.');
+          } catch (e) { await Q.offline.handleSaveError(e, run); }
+          drawOffline();
+        };
+        run();
       };
       $('offDel').onclick = async () => {
         if (!confirm('Delete all saved recitation for this reciter from this device?')) return;
@@ -1419,7 +1424,7 @@
   });
 
   // ---------- routing ----------
-  const TAB_OF = { fasting: 'home', zakat: 'home', quran: 'quran', surah: 'quran', home: 'home', duas: 'duas', cat: 'duas', fav: 'duas', dua: 'duas', tasbih: 'tasbih', prayer: 'prayer', settings: 'settings' };
+  const TAB_OF = { fasting: 'home', zakat: 'home', quran: 'quran', surah: 'quran', qsave: 'quran', home: 'home', duas: 'duas', cat: 'duas', fav: 'duas', dua: 'duas', tasbih: 'tasbih', prayer: 'prayer', settings: 'settings' };
   function go(h) { location.hash = h; }
   function route() {
     if (cleanup) { cleanup(); cleanup = null; }
@@ -1434,6 +1439,7 @@
   window.addEventListener('hashchange', route);
 
   Platform.onBack(() => {
+    if (document.querySelector('.sheet-back')) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); return; }
     const raw = location.hash.replace(/^#\/?/, '') || 'home';
     if (raw === 'home' || raw === '') Platform.exit();
     else history.back();
