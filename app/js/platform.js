@@ -34,7 +34,9 @@
     /**
      * Offline Quran recitation store, or null when this version cannot save audio.
      * list(reciter) -> { dir, files: [names], bytes }; download(reciter, items[{name,url,alt}], onProgress) -> { done, failed, cancelled };
-     * cancel(); remove(reciter, names|null); localUrl(dir, reciter, name) -> URL the <audio> element can play.
+     * cancel(); remove(reciter, names|null); localUrl(dir, reciter, name, uri) -> URL the <audio> element can play.
+     * Where it is kept (Android and Windows): locations() -> { current, options[], canPick }, each place
+     * { id, kind, label, path, available, free, total }; pickFolder() -> place or null; setLocation(place, move, onProgress).
      */
     audioStore: (() => {
       if (isNative && P.QuranAudio) {
@@ -49,7 +51,17 @@
           },
           cancel: () => Q.cancel(),
           remove: (reciter, names) => Q.remove(names ? { reciter, names } : { reciter }),
-          localUrl: (dir, reciter, name) => cap.convertFileSrc(`${dir}/${reciter}/${name}`),
+          localUrl: (dir, reciter, name, uri) => cap.convertFileSrc(uri || `${dir}/${reciter}/${name}`),
+          // Android only (older builds and iPhone keep everything inside the app)
+          locations: platform === 'android' ? () => Q.locations() : null,
+          async pickFolder() {
+            try { return await Q.pickFolder(); } catch (e) { if (e && e.code === 'cancelled') return null; throw e; }
+          },
+          async setLocation(loc, move, onProgress) {
+            let h = null;
+            try { h = await Promise.resolve(Q.addListener('move', (p) => { if (onProgress) onProgress(p); })); } catch (_) {}
+            try { return await Q.setLocation({ location: loc, move: !!move }); } finally { try { if (h) h.remove(); } catch (_) {} }
+          },
         };
       }
       if (isDesktop && root.sakinaDesktop.quranAudio) {
@@ -63,6 +75,12 @@
           },
           cancel: () => D.cancel(),
           remove: (reciter, names) => D.remove(reciter, names || null),
+          locations: D.locations ? () => D.locations() : null,
+          pickFolder: () => D.pickFolder(),
+          async setLocation(loc, move, onProgress) {
+            const off = D.onMove((p) => { if (onProgress) onProgress(p); });
+            try { return await D.setLocation(loc, !!move); } finally { off(); }
+          },
           localUrl: (dir, reciter, name) => 'file:///' + `${dir}/${reciter}/${name}`.replace(/\\/g, '/').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/').replace(/^([A-Za-z])%3A/, '$1:'),
         };
       }

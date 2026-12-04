@@ -30,8 +30,10 @@
     const reg = fromEl && region(fromEl);
     const cx = (from.left + from.right) / 2, cy = (from.top + from.bottom) / 2;
     let win = null, score = Infinity;
+    const modal = document.querySelector('.sheet-back'); // an open sheet keeps the focus inside it
     for (const el of document.querySelectorAll(SEL)) {
       if (el === document.activeElement) continue;
+      if (modal && !modal.contains(el)) continue;
       if (same && reg && region(el) !== reg) continue;
       const r = visible(el); if (!r) continue;
       const ex = (r.left + r.right) / 2, ey = (r.top + r.bottom) / 2;
@@ -48,6 +50,7 @@
 
   function focusEl(el) {
     try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
+    if (el.closest('.sheet-back')) { el.scrollIntoView({ block: 'nearest' }); return; }
     const r = el.getBoundingClientRect();
     const pad = 80;
     if (r.top < pad) window.scrollBy({ top: r.top - pad, behavior: 'smooth' });

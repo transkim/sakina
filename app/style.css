@@ -419,4 +419,33 @@ body.tv .nav a:focus { background: rgba(233, 196, 106, .18); }
 .refl-bar { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .refl-bar #reflDay { flex: 1; text-align: center; }
 .refl-bar .btn.ghost { min-width: 44px; font-size: 20px; line-height: 1; }
-#playNowBar[hidden] { display: none !important; }
+#playNowBar[hidden], #namesBar[hidden] { display: none !important; }
+
+/* Save Quran: free space bars and the "where to save" sheet */
+.spacebar { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin: 8px 0 4px; }
+.spacebar.big { height: 10px; margin: 10px 0; }
+.spacebar i { display: block; height: 100%; background: var(--primary); border-radius: 99px; transition: width .3s; }
+.badge.warn { background: rgba(163, 58, 44, .12); color: var(--danger); }
+.path { word-break: break-all; }
+button.item { width: 100%; font: inherit; text-align: left; cursor: pointer; }
+button.item:disabled { opacity: .5; cursor: default; }
+.sheet-back { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .45); display: flex; align-items: flex-end; justify-content: center; padding: 16px; padding-bottom: calc(16px + var(--safe-bottom)); }
+.sheet { width: 100%; max-width: 560px; max-height: 85vh; overflow-y: auto; margin: 0; }
+@media (min-width: 760px) { .sheet-back { align-items: center; } }
+#toast { z-index: 70; }
+:root[data-theme="dusk"] .sheet { background: rgba(43, 28, 46, .97); }
+:root[data-theme="dark"] .sheet { background: var(--surface); }
+
+/* 99 Names of Allah */
+.names-intro { padding: 14px 16px; }
+.names-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 10px 0 16px; }
+.name-card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 14px 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; color: var(--text); font: inherit; cursor: pointer; text-align: center; transition: border-color .2s, box-shadow .2s, transform .2s; }
+.name-card:hover { border-color: var(--primary); }
+.name-card.now { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold) inset, 0 6px 22px rgba(0,0,0,.22); transform: translateY(-2px); }
+.name-card[hidden] { display: none; }
+.name-card .nn { position: absolute; top: 8px; left: 10px; font-size: 11px; color: var(--muted); }
+.name-card .nar { font-family: 'Amiri', 'Traditional Arabic', serif; direction: rtl; font-size: 30px; line-height: 1.6; color: var(--gold); }
+.name-card.now .nar { color: var(--hl); }
+.name-card .ntr { font-weight: 600; font-size: 14px; }
+.name-card .nen { font-size: 12px; color: var(--muted); line-height: 1.35; }
+.name-card .nmute { position: absolute; top: 8px; right: 10px; font-size: 10px; color: var(--muted); opacity: .8; }
