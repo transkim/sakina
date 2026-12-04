@@ -16,6 +16,7 @@
     dailyOn: false, dailyTime: '08:00', prayerAlerts: false, tasbihTarget: 0,
     reciter: 'Alafasy_128kbps', autoNextSurah: false, followAudio: true, hlColor: 'emerald',
     amOn: false, amTime: '06:00', pmOn: false, pmTime: '17:30',
+    namesMode: 'off', namesTime: '07:00',
   };
   const settings = Object.assign({}, DEFAULTS, store.get('settings', {}));
   if (!settings.look2) { settings.theme = 'dusk'; settings.look2 = true; store.set('settings', settings); }
@@ -181,6 +182,10 @@
       daily = { id: 1, hour, minute, title: 'A dua for today', body: `${d.title}: ${d.en}`.slice(0, 180) };
     }
     const dailies = daily ? [daily] : [];
+    if (settings.namesMode === 'time') {
+      const [hour, minute] = settings.namesTime.split(':').map(Number);
+      dailies.push({ id: 4, hour, minute, title: '99 Names of Allah', body: Platform.mobile ? 'Time to read the beautiful names of Allah. Tap to listen.' : 'Time to read the beautiful names of Allah.', extra: { go: '#/names?auto=1' } });
+    }
     if (Platform.adhkar) {
       await Platform.schedule(items, dailies);
       await scheduleNativeAdhkar();
@@ -219,6 +224,8 @@
       const aid = d.audio || d.id;
       if (recorded.has(aid)) out.push({ path: `public/audio/duas/${aid}.mp3`, start: 0, end: null, repeat: times, title: d.title });
     }
+    // the 99 Names follow the adhkar when the reminder says so
+    if (out.length && Names.after(cat)) out.push({ path: `public/${Names.audio}`, start: 0, end: null, repeat: 1, title: '99 Names of Allah' });
     return out;
   }
   async function scheduleNativeAdhkar() {
@@ -248,6 +255,13 @@
       if (next <= new Date()) next.setDate(next.getDate() + 1);
       adhkarTimers.push(setTimeout(() => { startAdhkar(a.cat); armAdhkar(); }, Math.min(next - Date.now(), 2 ** 31 - 1)));
     }
+    // 99 Names at the chosen time: start the recitation while Sakina is open or in the tray
+    if (settings.namesMode === 'time') {
+      const [h, m] = settings.namesTime.split(':').map(Number);
+      const next = new Date(); next.setHours(h, m, 0, 0);
+      if (next <= new Date()) next.setDate(next.getDate() + 1);
+      adhkarTimers.push(setTimeout(() => { if (!/^#\/names/.test(location.hash) && !playingCat) go('#/names?auto=1'); armAdhkar(); }, Math.min(next - Date.now(), 2 ** 31 - 1)));
+    }
   }
   function startAdhkar(cat) {
     if (playingCat === cat) return; // already reciting it
@@ -255,8 +269,10 @@
     if (location.hash === h) route(); else go(h);
   }
   Platform.onNotificationTap((extra) => {
-    const m = /^#\/cat\/(morning|evening)/.exec((extra && extra.go) || '');
+    const g = (extra && extra.go) || '';
+    const m = /^#\/cat\/(morning|evening)/.exec(g);
     if (m) startAdhkar(m[1]);
+    else if (/^#\/names/.test(g)) { if (location.hash === g) route(); else go(g); }
   });
 
   // ---------- views ----------
@@ -323,6 +339,7 @@
       <h2>Browse</h2>
       <div class="grid">
         <a class="tile" href="#/quran"><span class="ic">📖</span><span class="t">The Quran</span><span class="c">114 surahs, with recitation</span></a>
+        <a class="tile" href="#/names"><span class="ic">✨</span><span class="t">99 Names of Allah</span><span class="c">With recitation</span></a>
         <a class="tile" href="#/fav"><span class="ic">⭐</span><span class="t">Favourites</span><span class="c">${favs.size} saved</span></a>
         ${categories.slice(0, 4).map(tile).join('')}
         <a class="tile" href="#/duas"><span class="ic">➕</span><span class="t">All categories</span><span class="c">${duas.length} duas</span></a>
@@ -422,7 +439,9 @@
       <h1>${c.icon} ${esc(c.name)}</h1>
       <div class="actions" id="playAllBar" hidden><button class="btn primary" id="playAll">▶ Play all</button><label class="small muted" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="playRep" ${settings.playAllRepeat !== false ? 'checked' : ''}> Repeat each the set number of times</label></div>
       <div class="small" id="playNowBar" hidden style="display:flex;align-items:center;gap:8px;margin:4px 0 8px;position:sticky;top:8px;z-index:3;background:var(--primary);color:var(--on-primary);padding:6px 6px 6px 14px;border-radius:14px;box-shadow:0 4px 16px rgba(0,0,0,.25)"><span id="playNow" style="flex:1"></span><button class="btn" id="playNext">Next ›</button></div>
-      <div class="list">${list.map(item).join('')}</div>`;
+      <div class="list">${list.map(item).join('')}</div>
+      ${(id === 'morning' || id === 'evening') && Names.after(id) ? `<a class="card" href="#/names" style="display:flex;align-items:center;gap:12px;text-decoration:none;color:inherit;margin-top:12px">
+        <span style="font-size:26px">✨</span><div style="flex:1"><div class="muted small">Next, as you asked</div><div style="font-weight:600">Read the 99 Names of Allah</div></div><span class="muted">›</span></a>` : ''}`;
     // ----- play every dua in this category in order. One without a recording is shown for
     // about as long as it takes to read it, so the list never jumps ahead of the voice. -----
     let alive = true, audio = null, playing = false, paused = false, nowShown = false, skip = null;
@@ -488,7 +507,10 @@
           const times = settings.playAllRepeat !== false ? (d.repeat || 1) : 1;
           if (src) { audio = null; await playOne(src, times); } else { if (audio) { audio.pause(); audio = null; } await readOne(d, times); }
         }
+        const finished = playing && alive;
         stop();
+        // reminder "after the morning / evening adhkar": the 99 Names start right after
+        if (finished && Names.after(id)) { toast('Now the 99 Names of Allah'); go('#/names?auto=1'); }
       };
       document.getElementById('playNext').onclick = () => { if (skip) skip(); };
       if (auto) { history.replaceState(null, '', `#/cat/${id}`); document.getElementById('playAll').click(); }
@@ -1217,6 +1239,9 @@
         <div class="field"><label for="dtime">Reminder time</label><input type="time" id="dtime" value="${esc(settings.dailyTime)}"></div>
       </div>
 
+      <h2>99 Names of Allah</h2>
+      <div class="card" id="namesRem">${Names.reminderHtml()}</div>
+
       <h2>Start adhkar automatically</h2>
       <div class="card">
         ${ADHKAR_AUTO.map((a) => `<div class="field"><label for="${a.on}">${a.name}<div class="muted small">${Platform.adhkar ? 'Plays by itself at this time, even with Sakina closed and the screen off' : Platform.web ? 'Starts by itself while Sakina is open on screen' : Platform.mobile ? 'Starts by itself if Sakina is open, otherwise a reminder starts it with one tap' : 'Starts by itself while Sakina is running (it stays in the system tray)'}</div></label><input type="checkbox" class="switch" id="${a.on}" ${settings[a.on] ? 'checked' : ''}></div>
@@ -1253,11 +1278,11 @@
 
       <h2>About</h2>
       <div class="card small">
-        <p style="margin-top:0"><b>Sakina</b> 0.13.0 · works offline, except Quran recitation.</p>
+        <p style="margin-top:0"><b>Sakina</b> 0.14.0 · works offline, except Quran recitation.</p>
         <p>Developed by <b>Hajj Abdul Hakim</b>.</p>
         <p>Arabic texts are from the Qur'an and the hadith collections named on each dua. Transliterations and English meanings are written for Sakina and are approximate; please check with a teacher you trust, and report any mistake.</p>
         <p>Quran: Tanzil Uthmani text (tanzil.net, CC BY 3.0, used unchanged), English by M. H. Shakir and transliteration via tanzil.net. Recitations stream from everyayah.com. Quran font: Amiri Quran (SIL OFL).</p>
-        <p>Morning adhkar audio: Sheikh Mishary Rashid Alafasy, used with permission.</p>
+        <p>Morning adhkar audio: Sheikh Mishary Rashid Alafasy, used with permission. 99 Names recitation: from a video added by the developer.</p>
         <p>Prayer times are calculated on your device and may differ by a minute or two from your local mosque. Fonts: Amiri and Poppins (SIL Open Font License).</p>
       </div>`;
 
@@ -1289,6 +1314,7 @@
     $('palerts').onchange = toggleNotify('prayerAlerts');
     $('daily').onchange = toggleNotify('dailyOn');
     $('dtime').onchange = (e) => { settings.dailyTime = e.target.value || '08:00'; saveSettings(); reschedule(); };
+    Names.bindReminder($view);
     if ($('adhkarTest')) {
       $('adhkarTest').onclick = async () => {
         if (!settings.amOn) return toast('Turn on Morning Adhkar first');
@@ -1423,8 +1449,14 @@
     setCleanup: (f) => { const prev = cleanup; cleanup = prev ? () => { prev(); f(); } : f; },
   });
 
+  // ---------- 99 Names of Allah ----------
+  const Names = window.SakinaNamesUI.install({
+    views, settings, saveSettings, esc, toast, Platform, reschedule, view: $view,
+    setCleanup: (f) => { const prev = cleanup; cleanup = prev ? () => { prev(); f(); } : f; },
+  });
+
   // ---------- routing ----------
-  const TAB_OF = { fasting: 'home', zakat: 'home', quran: 'quran', surah: 'quran', qsave: 'quran', home: 'home', duas: 'duas', cat: 'duas', fav: 'duas', dua: 'duas', tasbih: 'tasbih', prayer: 'prayer', settings: 'settings' };
+  const TAB_OF = { fasting: 'home', zakat: 'home', names: 'home', quran: 'quran', surah: 'quran', qsave: 'quran', home: 'home', duas: 'duas', cat: 'duas', fav: 'duas', dua: 'duas', tasbih: 'tasbih', prayer: 'prayer', settings: 'settings' };
   function go(h) { location.hash = h; }
   function route() {
     if (cleanup) { cleanup(); cleanup = null; }
