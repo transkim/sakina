@@ -449,3 +449,10 @@ button.item:disabled { opacity: .5; cursor: default; }
 .name-card .ntr { font-weight: 600; font-size: 14px; }
 .name-card .nen { font-size: 12px; color: var(--muted); line-height: 1.35; }
 .name-card .nmute { position: absolute; top: 8px; right: 10px; font-size: 10px; color: var(--muted); opacity: .8; }
+
+/* adhan playing (Windows / web) and the dua after it */
+.bell.kind-notify { color: color-mix(in srgb, var(--gold) 70%, var(--text)); }
+.adhan-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 60; width: min(560px, calc(100% - 24px)); display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 16px; border-radius: 16px; background: var(--primary); color: var(--on-primary); box-shadow: 0 8px 28px rgba(0, 0, 0, .35); }
+.adhan-bar .ab-t { flex: 1; font-weight: 600; }
+.adhan-bar.dua { align-items: flex-start; background: var(--surface); color: var(--text); border: 1px solid var(--line); }
+.adhan-bar.dua .ar { direction: rtl; text-align: right; font-family: Amiri, serif; }

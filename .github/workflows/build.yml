@@ -68,6 +68,16 @@ jobs:
           "$SDKM" "platforms;android-36" "build-tools;36.0.0" "platform-tools" > /dev/null
       - run: npm ci
       - run: npm run sync
+      - name: Update key (same key every build, so the APK installs over Sakina and keeps its settings)
+        env:
+          KEY_B64: ${{ secrets.SAKINA_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEY_B64" ]; then
+            mkdir -p android/keys && echo "$KEY_B64" | base64 -d > android/keys/sakina-updates.jks
+            echo "Signing with the Sakina update key"
+          else
+            echo "::warning::SAKINA_KEYSTORE_B64 secret is missing: this APK will not install over an older Sakina (uninstall would reset settings)"
+          fi
       - run: ./gradlew assembleDebug --no-daemon
         working-directory: mobile/android
       - run: cp android/app/build/outputs/apk/debug/app-debug.apk Sakina-debug.apk

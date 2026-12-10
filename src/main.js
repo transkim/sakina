@@ -38,6 +38,7 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       backgroundThrottling: false, // reminder timers must fire while hidden in the tray
+      autoplayPolicy: 'no-user-gesture-required', // the adhan starts by itself at prayer time
     },
   });
   win.loadFile(path.join(APP_DIR, 'index.html'));
