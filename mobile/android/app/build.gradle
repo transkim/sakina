@@ -7,8 +7,8 @@ android {
         applicationId "app.sakina.duas"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 29
-        versionName "0.14.0"
+        versionCode 30
+        versionName "0.15.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,8 +16,25 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // One fixed key for every build, so each new APK installs over the old one as an update and keeps
+    // your settings, saved Quran, audio and prayer history. The key is never in the repository:
+    // CI writes it from the SAKINA_KEYSTORE_B64 secret; on a PC put it at mobile/android/keys/sakina-updates.jks.
+    def updatesKey = file(System.getenv('SAKINA_KEYSTORE') ?: '../keys/sakina-updates.jks')
+    signingConfigs {
+        updates {
+            storeFile updatesKey
+            storePassword System.getenv('SAKINA_KEYSTORE_PASSWORD') ?: 'sakina-updates'
+            keyAlias System.getenv('SAKINA_KEY_ALIAS') ?: 'sakina'
+            keyPassword System.getenv('SAKINA_KEY_PASSWORD') ?: 'sakina-updates'
+        }
+    }
     buildTypes {
+        debug {
+            if (updatesKey.exists()) signingConfig signingConfigs.updates
+            else logger.warn("Sakina: no update key, this APK will NOT install over an older Sakina")
+        }
         release {
+            if (updatesKey.exists()) signingConfig signingConfigs.updates
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

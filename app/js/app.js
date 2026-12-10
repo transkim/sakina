@@ -162,19 +162,9 @@
 
   // ---------- notifications ----------
   async function reschedule() {
-    const items = [];
-    if (settings.prayerAlerts && settings.location) {
-      let id = 100;
-      for (let off = 0; off < 7; off++) {
-        const t = timesFor(off);
-        const day = localDate(off);
-        for (const [k, n] of PRAYERS) {
-          if (k === 'sunrise' || !t[k] || (settings.alertOff || []).includes(k)) continue;
-          const name = prayerName(k, n, day);
-          items.push({ id: id++, at: t[k], title: `${name} · ${fmtTime(t[k])}`, body: `It is time for ${name} in ${settings.location.name}.` });
-        }
-      }
-    }
+    // Android plays the adhan and shows the prayer notifications natively; elsewhere they are scheduled here
+    const items = Adhan.usesNative() ? [] : Adhan.notifyItems(fmtTime);
+    Adhan.schedule();
     let daily = null;
     if (settings.dailyOn) {
       const [hour, minute] = settings.dailyTime.split(':').map(Number);
@@ -285,6 +275,7 @@
     const d = duaOfDay();
     const L = settings.location;
     $view.innerHTML = `
+      ${Backup.welcomeHtml()}
       <div class="card hero">
         <div class="muted small">${esc(gregorian(today))} · ${esc(hijri(today))}</div>
         ${np && L ? nowNextHtml(L) : `
@@ -344,6 +335,7 @@
         ${categories.slice(0, 4).map(tile).join('')}
         <a class="tile" href="#/duas"><span class="ic">➕</span><span class="t">All categories</span><span class="c">${duas.length} duas</span></a>
       </div>`;
+    Backup.bindWelcome($view);
     const ih = document.getElementById('installHide');
     if (ih) ih.onclick = () => { store.set('installHidden', true); document.getElementById('installCard').remove(); };
     const ib = document.getElementById('installBtn');
@@ -1071,6 +1063,8 @@
     }, 15000);
     return () => clearInterval(iv);
   }
+  const SPEAKER = '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.47 4.47 0 0 0 2.5-4zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06A9 9 0 0 0 14 3.23z"/></svg>';
+  const KIND_NAME = { adhan: 'Adhan', notify: 'Notification only', off: 'Off' };
   const BELL = '<svg viewBox="0 0 24 24"><path d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1z"/></svg>';
 
   views.prayer = (params) => {
@@ -1101,7 +1095,7 @@
       return `<div class="prow ${isNow ? 'now' : ''} ${past ? 'past' : ''}">
         <input type="checkbox" class="pcheck" data-k="${k}" aria-label="Mark ${prayerName(k, n, day)} as prayed" ${done.has(k) ? 'checked' : ''}>
         <div class="pn"><div class="n">${prayerName(k, n, day)}${isNow ? '<span class="tag now">Now</span>' : ''}${isNext ? '<span class="tag next">Next</span>' : ''}</div><div class="t">${fmtTime(t[k])}</div></div>
-        <button class="bell ${offSet.has(k) ? 'off' : ''}" data-k="${k}" aria-label="Alert for ${n}" aria-pressed="${!offSet.has(k)}">${BELL}</button>
+        <button class="bell kind-${Adhan.kindOf(k)} ${offSet.has(k) ? 'off' : ''}" data-k="${k}" aria-label="${n}: ${KIND_NAME[Adhan.kindOf(k)]}. Tap to change" title="${KIND_NAME[Adhan.kindOf(k)]}">${Adhan.kindOf(k) === 'adhan' ? SPEAKER : BELL}</button>
       </div>`;
     }).join('');
     $view.innerHTML = `
@@ -1140,14 +1134,16 @@
       for (const k of keys.slice(60)) delete all[k];
       store.set('prayed', all);
     });
+    // each prayer: Adhan → Notification → Off
     $view.querySelectorAll('.prow .bell').forEach((b) => b.onclick = () => {
-      const set = new Set(settings.alertOff || []);
       const k = b.dataset.k;
-      if (set.has(k)) set.delete(k); else set.add(k);
-      settings.alertOff = [...set]; saveSettings(); reschedule();
-      const on = !set.has(k);
-      b.classList.toggle('off', !on); b.setAttribute('aria-pressed', on);
-      toast(on ? 'Alert on' : 'Alert off');
+      const v = Adhan.nextKind(k);
+      Adhan.setKind(k, v); reschedule();
+      b.className = `bell kind-${v} ${v === 'off' ? 'off' : ''}`;
+      b.innerHTML = v === 'adhan' ? SPEAKER : BELL;
+      b.title = KIND_NAME[v];
+      b.setAttribute('aria-label', `${b.dataset.k}: ${KIND_NAME[v]}. Tap to change`);
+      toast(`${PRAYERS.find((p) => p[0] === k)[1]}: ${v === 'adhan' ? 'Adhan' : v === 'notify' ? 'Notification only' : 'Off'}${v === 'adhan' && !settings.prayerAlerts ? ' (turn on alerts above)' : ''}`);
     });
     document.getElementById('palerts2').onchange = async (e) => {
       if (e.target.checked && !(await Platform.askNotify())) { e.target.checked = false; return toast('Notifications are blocked. Allow them in system settings.'); }
@@ -1232,9 +1228,11 @@
         <div class="field"><label for="hadj">Hijri date adjustment</label><select id="hadj">${[-2, -1, 0, 1, 2].map((n) => `<option value="${n}" ${Number(settings.hijriAdj) === n ? 'selected' : ''}>${n > 0 ? '+' + n : n} day${Math.abs(n) === 1 ? '' : 's'}</option>`).join('')}</select></div>
       </div>
 
+      <h2>Adhan</h2>
+      <div class="card" id="adhanSet">${Adhan.settingsHtml()}</div>
+
       <h2>Reminders</h2>
       <div class="card">
-        <div class="field"><label for="palerts">Prayer time alerts<div class="muted small">${Platform.web ? 'Shown while Sakina is open' : Platform.mobile ? 'Scheduled for the next 7 days, refreshed when you open the app' : 'Shown while Sakina is running (it stays in the system tray)'}</div></label><input type="checkbox" class="switch" id="palerts" ${settings.prayerAlerts ? 'checked' : ''}></div>
         <div class="field"><label for="daily">Daily dua reminder</label><input type="checkbox" class="switch" id="daily" ${settings.dailyOn ? 'checked' : ''}></div>
         <div class="field"><label for="dtime">Reminder time</label><input type="time" id="dtime" value="${esc(settings.dailyTime)}"></div>
       </div>
@@ -1276,9 +1274,12 @@
         <div class="muted small" id="packInfo"></div>
       </div>
 
+      <h2>Backup</h2>
+      <div class="card">${Backup.settingsHtml()}</div>
+
       <h2>About</h2>
       <div class="card small">
-        <p style="margin-top:0"><b>Sakina</b> 0.14.0 · works offline, except Quran recitation.</p>
+        <p style="margin-top:0"><b>Sakina</b> 0.15.0 · works offline, except Quran recitation.</p>
         <p>Developed by <b>Hajj Abdul Hakim</b>.</p>
         <p>Arabic texts are from the Qur'an and the hadith collections named on each dua. Transliterations and English meanings are written for Sakina and are approximate; please check with a teacher you trust, and report any mistake.</p>
         <p>Quran: Tanzil Uthmani text (tanzil.net, CC BY 3.0, used unchanged), English by M. H. Shakir and transliteration via tanzil.net. Recitations stream from everyayah.com. Quran font: Amiri Quran (SIL OFL).</p>
@@ -1311,7 +1312,8 @@
       settings[key] = e.target.checked; saveSettings(); reschedule();
       if (e.target.checked) toast('Reminder on');
     };
-    $('palerts').onchange = toggleNotify('prayerAlerts');
+    Adhan.bindSettings($view, reschedule);
+    Backup.bindSettings($view);
     $('daily').onchange = toggleNotify('dailyOn');
     $('dtime').onchange = (e) => { settings.dailyTime = e.target.value || '08:00'; saveSettings(); reschedule(); };
     Names.bindReminder($view);
@@ -1448,6 +1450,10 @@
     views, store, settings, saveSettings, esc, toast, Platform,
     setCleanup: (f) => { const prev = cleanup; cleanup = prev ? () => { prev(); f(); } : f; },
   });
+
+  // ---------- adhan at prayer times, settings backup ----------
+  const Adhan = window.SakinaAdhan.install({ settings, saveSettings, esc, toast, Platform, MyAudio, timesFor, localDate, prayerName, PRAYERS });
+  const Backup = window.SakinaBackup.install({ Platform, toast, esc, version: '0.15.0' });
 
   // ---------- 99 Names of Allah ----------
   const Names = window.SakinaNamesUI.install({

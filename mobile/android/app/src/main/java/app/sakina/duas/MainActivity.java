@@ -8,6 +8,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(QuranPlaybackPlugin.class);
         registerPlugin(CompassPlugin.class); registerPlugin(AdhkarPlugin.class); registerPlugin(QuranAudioPlugin.class);
+        registerPlugin(AdhanPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
